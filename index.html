@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>تحدي الجاذبية - نسخة المتجر</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            background-color: #000;
+            font-family: 'Tajawal', sans-serif;
+            overflow: hidden;
+            color: white;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+        }
+        #game-ui {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .stat-box {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            padding: 8px 15px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            min-width: 100px;
+            text-align: center;
+        }
+        #overlay, #shop-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        .btn-action {
+            background: linear-gradient(45deg, #ff00cc, #3333ff);
+            color: white;
+            padding: 12px 40px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: 0.3s;
+            margin: 10px;
+            text-align: center;
+        }
+        .btn-action:hover {
+            transform: scale(1.05);
+        }
+        .shop-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            margin-top: 20px;
+        }
+        .shop-item {
+            background: #222;
+            padding: 15px;
+            border-radius: 10px;
+            border: 2px solid transparent;
+            cursor: pointer;
+            text-align: center;
+            transition: 0.2s;
+        }
+        .shop-item.active { border-color: #00f2ff; background: #333; }
+        .shop-item.locked { opacity: 0.6; }
+        .color-preview { width: 30px; height: 30px; margin: 0 auto 10px; border-radius: 5px; }
+    </style>
+</head>
+<body>
+
+    <div id="game-ui">
+        <div class="stat-box">النقاط: <span id="score" class="font-bold text-yellow-400">0</span></div>
+        <div class="stat-box">النقود: <span id="coins" class="font-bold text-green-400">0</span></div>
+        <div class="stat-box">المسافة: <span id="distance" class="font-bold text-cyan-400">0m</span></div>
+    </div>
+
+    <!-- القائمة الرئيسية -->
+    <div id="overlay">
+        <h1 id="title" class="text-5xl font-bold mb-4 text-transparent bg-clip-text bg-gradient-to-r from-pink-500 to-blue-500">عكس الجاذبية</h1>
+        <p id="sub-title" class="text-lg mb-6 text-gray-400">تجنب العوائق الطويلة واجمع النقود</p>
+        <div class="flex">
+            <div class="btn-action" onclick="initGame()">ابدأ المهمة</div>
+            <div class="btn-action" style="background: #444;" onclick="toggleShop(true)">المتجر</div>
+        </div>
+    </div>
+
+    <!-- المتجر -->
+    <div id="shop-overlay" style="display: none;">
+        <h2 class="text-3xl font-bold mb-4">متجر الألوان</h2>
+        <p class="mb-4">نقودك المتوفرة: <span id="shop-coins" class="text-green-400">0</span></p>
+        <div class="shop-grid" id="color-items">
+            <!-- ستتم إضافة العناصر برمجياً -->
+        </div>
+        <div class="btn-action mt-8" style="background: #444;" onclick="toggleShop(false)">إغلاق</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const coinsEl = document.getElementById('coins');
+        const shopCoinsEl = document.getElementById('shop-coins');
+        const distEl = document.getElementById('distance');
+        const overlay = document.getElementById('overlay');
+        const shopOverlay = document.getElementById('shop-overlay');
+
+        // البيانات والتقدم
+        let wallet = parseInt(localStorage.getItem('gravity_coins')) || 0;
+        let selectedColor = localStorage.getItem('gravity_color') || '#00f2ff';
+        let ownedColors = JSON.parse(localStorage.getItem('gravity_owned')) || ['#00f2ff'];
+
+        const colorOptions = [
+            { hex: '#00f2ff', name: 'نيون بلو', price: 0 },
+            { hex: '#ff00cc', name: 'بينك نايت', price: 50 },
+            { hex: '#33ff33', name: 'أخضر سام', price: 100 },
+            { hex: '#ffff00', name: 'شمس ذهبية', price: 200 },
+            { hex: '#ffffff', name: 'الأبيض النقي', price: 500 },
+            { hex: '#ff6600', name: 'بركان', price: 1000 }
+        ];
+
+        // Game Config
+        let width, height;
+        let gameState = 'START';
+        let score = 0;
+        let sessionCoins = 0;
+        let distance = 0;
+        let animationFrameId;
+
+        const player = {
+            x: 100,
+            y: 0,
+            w: 35,
+            h: 35,
+            gravity: 0.9,
+            velocity: 0,
+            isUpsideDown: false
+        };
+
+        let obstacles = [];
+        let coins = [];
+        let particles = [];
+        let gameSpeed = 6;
+        let nextObstacleTimer = 0;
+        let nextCoinTimer = 0;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            player.y = height - 100;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function toggleShop(show) {
+            shopOverlay.style.display = show ? 'flex' : 'none';
+            if(show) renderShop();
+        }
+
+        function renderShop() {
+            shopCoinsEl.innerText = wallet;
+            const container = document.getElementById('color-items');
+            container.innerHTML = '';
+            
+            colorOptions.forEach(opt => {
+                const isOwned = ownedColors.includes(opt.hex);
+                const isActive = selectedColor === opt.hex;
+                const item = document.createElement('div');
+                item.className = `shop-item ${isActive ? 'active' : ''} ${!isOwned ? 'locked' : ''}`;
+                item.innerHTML = `
+                    <div class="color-preview" style="background: ${opt.hex}; box-shadow: 0 0 10px ${opt.hex}"></div>
+                    <div class="text-xs mb-1">${opt.name}</div>
+                    <div class="text-sm font-bold">${isOwned ? 'ممتلك' : opt.price + ' 🪙'}</div>
+                `;
+                item.onclick = () => buyOrSelectColor(opt);
+                container.appendChild(item);
+            });
+        }
+
+        function buyOrSelectColor(opt) {
+            if (ownedColors.includes(opt.hex)) {
+                selectedColor = opt.hex;
+                localStorage.setItem('gravity_color', selectedColor);
+            } else {
+                if (wallet >= opt.price) {
+                    wallet -= opt.price;
+                    ownedColors.push(opt.hex);
+                    selectedColor = opt.hex;
+                    localStorage.setItem('gravity_coins', wallet);
+                    localStorage.setItem('gravity_owned', JSON.stringify(ownedColors));
+                    localStorage.setItem('gravity_color', selectedColor);
+                }
+            }
+            renderShop();
+        }
+
+        function initGame() {
+            score = 0;
+            sessionCoins = 0;
+            distance = 0;
+            gameSpeed = 6;
+            obstacles = [];
+            coins = [];
+            particles = [];
+            player.velocity = 0;
+            player.isUpsideDown = false;
+            gameState = 'PLAYING';
+            overlay.style.display = 'none';
+            shopOverlay.style.display = 'none';
+            
+            updateUI();
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            animate();
+        }
+
+        function flip() {
+            if (gameState !== 'PLAYING') return;
+            player.isUpsideDown = !player.isUpsideDown;
+        }
+
+        window.addEventListener('mousedown', flip);
+        window.addEventListener('touchstart', (e) => { e.preventDefault(); flip(); });
+        window.addEventListener('keydown', (e) => { if(e.code === 'Space') flip(); });
+
+        function spawnObstacle() {
+            const isTop = Math.random() > 0.5;
+            // جعل العوائق أطول كما طُلب
+            const h = 100 + Math.random() * 150; 
+            obstacles.push({
+                x: width + 50,
+                y: isTop ? 0 : height - h,
+                w: 50,
+                h: h,
+                color: '#ff0055'
+            });
+        }
+
+        function spawnCoin() {
+            const isTop = Math.random() > 0.5;
+            coins.push({
+                x: width + 50,
+                y: isTop ? 80 : height - 100,
+                r: 12
+            });
+        }
+
+        function updateUI() {
+            scoreEl.innerText = score;
+            coinsEl.innerText = wallet + sessionCoins;
+            distEl.innerText = Math.floor(distance) + 'm';
+        }
+
+        function endGame() {
+            gameState = 'OVER';
+            wallet += sessionCoins;
+            localStorage.setItem('gravity_coins', wallet);
+            
+            document.getElementById('title').innerText = 'تحطمت السـفينة!';
+            document.getElementById('sub-title').innerText = `جمعت ${sessionCoins} نقود في هذه الجولة`;
+            overlay.style.display = 'flex';
+        }
+
+        function animate() {
+            if (gameState !== 'PLAYING') return;
+
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+            ctx.fillRect(0, 0, width, height);
+
+            // Rails
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(0, 0, width, height);
+
+            // Player Physics
+            player.velocity += player.isUpsideDown ? -player.gravity : player.gravity;
+            player.y += player.velocity;
+
+            if (player.y < 0) { player.y = 0; player.velocity = 0; }
+            if (player.y + player.h > height) { player.y = height - player.h; player.velocity = 0; }
+
+            // Draw Player
+            ctx.fillStyle = selectedColor;
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = selectedColor;
+            ctx.fillRect(player.x, player.y, player.w, player.h);
+            ctx.shadowBlur = 0;
+
+            // Spawning
+            if (--nextObstacleTimer <= 0) {
+                spawnObstacle();
+                nextObstacleTimer = 35 + Math.random() * 40;
+            }
+            if (--nextCoinTimer <= 0) {
+                spawnCoin();
+                nextCoinTimer = 60 + Math.random() * 100;
+            }
+
+            // Obstacles
+            obstacles.forEach((obs, i) => {
+                obs.x -= gameSpeed;
+                ctx.fillStyle = obs.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = obs.color;
+                ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+                
+                if (player.x < obs.x + obs.w && player.x + player.w > obs.x &&
+                    player.y < obs.y + obs.h && player.y + player.h > obs.y) endGame();
+                
+                if (obs.x < -100) { obstacles.splice(i, 1); score += 10; }
+            });
+
+            // Coins
+            coins.forEach((c, i) => {
+                c.x -= gameSpeed;
+                ctx.fillStyle = '#fbbf24';
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = '#fbbf24';
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, c.r, 0, Math.PI*2);
+                ctx.fill();
+                
+                // Collision
+                const dx = (player.x + player.w/2) - c.x;
+                const dy = (player.y + player.h/2) - c.y;
+                if (Math.hypot(dx, dy) < player.w/2 + c.r) {
+                    coins.splice(i, 1);
+                    sessionCoins++;
+                    updateUI();
+                }
+                if (c.x < -50) coins.splice(i, 1);
+            });
+
+            distance += gameSpeed / 15;
+            gameSpeed += 0.001;
+            updateUI();
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, width, height);
+        updateUI();
+    </script>
+</body>
+</html>
